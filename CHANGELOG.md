@@ -26,6 +26,8 @@ Error capture scrub contract version 7. No API change.
   has no doubled, leading or trailing `_` or `-`, and a Windows home is
   scrubbed after a digit too (`1C:\Users\ann` becomes `1~`). Each only
   scrubs more.
+- A URL loses its user info up to the last `@` (`user:pa@ss@host`), and an
+  empty home folder name (`C:\Users\/...`) still becomes `~`.
 - The shared scrub vectors are version 7, and the test also checks that a
   second scrub changes nothing.
 

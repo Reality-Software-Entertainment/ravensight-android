@@ -42,7 +42,7 @@ class ErrorCaptureTest {
         val json = javaClass.classLoader!!.getResource("scrub-vectors.json")!!.readText()
         val cases = Regex(""""in"\s*:\s*("(?:[^"\\]|\\.)*")\s*,\s*"out"\s*:\s*("(?:[^"\\]|\\.)*")""")
             .findAll(json).map { unquote(it.groupValues[1]) to unquote(it.groupValues[2]) }.toList()
-        assertTrue(cases.size >= 68)
+        assertTrue(cases.size >= 70)
         assertTrue("scrub vectors version 7", Regex(""""version"\s*:\s*7\b""").containsMatchIn(json))
         val wrong = cases.filter { (input, output) -> ErrorScrub.scrub(input) != output }
             .map { (input, output) -> "$input -> ${ErrorScrub.scrub(input)} (want $output)" }

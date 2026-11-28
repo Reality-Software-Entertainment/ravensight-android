@@ -33,13 +33,13 @@ package com.realityse.ravensight.core
  * Manual `trackError` text is not scrubbed here: the server scrubs it.
  */
 object ErrorScrub {
-    private val URL_QUERY = Regex("""\b([a-zA-Z][a-zA-Z0-9+.\-]*://)(?:[^\s/?#@'"<>]*@)?([^\s?#'"<>]*)(?:[?#][^\s'"<>]*)?""")
+    private val URL_QUERY = Regex("""\b([a-zA-Z][a-zA-Z0-9+.\-]*://)(?:[^\s/?#'"<>]*@)?([^\s?#'"<>]*)(?:[?#][^\s'"<>]*)?""")
     private val BEARER = Regex("""\bBearer\s+[A-Za-z0-9\-._~+/]+=*""", RegexOption.IGNORE_CASE)
     private val JWT = Regex("""\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*""")
     private val GT_KEY = Regex("""\bgt_[A-Za-z0-9_]+""")
     private val EMAIL = Regex("""[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}""")
-    private val HOME_UNIX = Regex("""/(?:Users|home)/[^/\\'"<>:\r\n]+""")
-    private val HOME_WINDOWS = Regex("""[A-Za-z]:[\\/](?:Users|Documents and Settings)[\\/][^/\\'"<>:\r\n]+""", RegexOption.IGNORE_CASE)
+    private val HOME_UNIX = Regex("""/(?:Users|home)/[^/\\'"<>:\r\n]*""")
+    private val HOME_WINDOWS = Regex("""[A-Za-z]:[\\/](?:Users|Documents and Settings)[\\/][^/\\'"<>:\r\n]*""", RegexOption.IGNORE_CASE)
     private val IPV4 = Regex("""\b(?:\d{1,3}\.){3}\d{1,3}\b""")
     private val IPV6_FULL = Regex("""\b(?:[0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}\b""")
     private val IPV6_SHORT = Regex("""(?:\b[0-9a-fA-F]{1,4}(?::[0-9a-fA-F]{1,4}){0,6})?::(?:[0-9a-fA-F]{1,4}(?::[0-9a-fA-F]{1,4}){0,6}\b)?""")
