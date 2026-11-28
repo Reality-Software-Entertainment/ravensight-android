@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.6.1] - 2026-11-28
+
+Error capture scrub contract version 7. No API change.
+
+### Fixed
+
+- The scrub catches long secrets with no digit. A run of 32 or more
+  characters from `A-Z a-z 0-9 + / = _ -` is kept only when it is a name
+  or a path; on doubt it becomes `[token]`. A word part is lowercase,
+  CamelCase or up to 6 capitals and digits, always under 32 characters,
+  with its digits one run of at most 4 at its end (and a capitals part
+  with a digit at most 3 characters, as in `UE5`). A name has no digit and
+  no `/`, every `_` or `-` part is a word, and it reads as code: followed
+  by `(` or ` (`, or right after `.` or `::`. A digit-free mixed-case,
+  base64 or passphrase key now becomes `[token]`, quoted or not.
+- A path is kept only with evidence: it starts with `/`, or is followed by
+  a real file extension (a dot, 1 to 6 letters or digits, then the end or
+  a character outside the run). Every piece is under 32 characters and
+  made of words. `ab12cd/ef34gh/...`, `/v1/download/abc123def456/...` and
+  `/AB12/CD34/...` now become `[token]`. A long name with no call or member
+  context, a name part of 32 or more characters and a relative folder with
+  no extension are scrubbed too; that is the accepted cost.
+- The shared scrub vectors are version 7, and the test also checks that a
+  second scrub changes nothing.
+
 ## [0.6.0] - 2026-11-21
 
 Needs a Ravensight server that offers identify (the session answer carries

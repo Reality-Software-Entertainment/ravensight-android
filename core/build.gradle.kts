@@ -4,7 +4,7 @@ plugins {
 }
 
 group = "com.github.Reality-Software-Entertainment.ravensight-android"
-version = "0.6.0"
+version = "0.6.1"
 
 kotlin {
     jvmToolchain(17)

@@ -15,12 +15,19 @@ package com.realityse.ravensight.core
  *     spaces included (contract 5): a name can be `Jo Ann`.
  *  5. IPv4 addresses, and IPv6 addresses with a digit (so `Face::Add`
  *     stays), become `[ip]`.
- *  6. A run of 32 or more characters from `[A-Za-z0-9+/=_-]` that contains
- *     at least one digit becomes `[token]`, unless it contains `/` and every
- *     `/` piece is empty or a path word under 32 characters (lower snake or
- *     kebab case, PascalCase, or 1 to 6 capitals and digits), so a file path
- *     survives but a secret with slashes does not. A run with no digit is an
- *     identifier and stays.
+ *  6. A run of 32 or more characters from `[A-Za-z0-9+/=_-]` becomes
+ *     `[token]` unless it is a name or a path (contract version 7, ported
+ *     from the server's errorScrub.js rule 6; scrubbing wins on doubt). A
+ *     word part is lowercase, CamelCase or 1 to 6 capitals and digits,
+ *     always under 32 characters; its digits are one run of at most 4 at
+ *     its end, and a capitals part with a digit is at most 3 characters
+ *     (`slot2`, `2026`, `UE5`; not `abc123def456` or `AB12`). Text is made
+ *     of words when every `_` or `-` part is empty or a word part. A name
+ *     has no digit and no `/`, is made of words and reads as code: followed
+ *     by `(` or ` (`, or right after `.` or `::`. A path has a `/`, every
+ *     piece empty or under 32 characters and made of words, and starts with
+ *     `/` or is followed by a real extension: `.` and 1 to 6 letters or
+ *     digits, then the end or a character outside the run alphabet.
  *
  * Manual `trackError` text is not scrubbed here: the server scrubs it.
  */
@@ -37,18 +44,40 @@ object ErrorScrub {
     private val IPV6_SHORT = Regex("""(?:\b[0-9a-fA-F]{1,4}(?::[0-9a-fA-F]{1,4}){0,6})?::(?:[0-9a-fA-F]{1,4}(?::[0-9a-fA-F]{1,4}){0,6}\b)?""")
     private val LONG_RUN = Regex("""[A-Za-z0-9+/=_-]{32,}""")
     private val DIGIT = Regex("""\d""")
-    // A path word is one or more parts joined by '_' or '-', each part
-    // lowercase, CamelCase, or an acronym of 1 to 6 capitals or digits.
-    private val PATH_PARTS = listOf(
+    private val CAPITAL = Regex("""[A-Z]""")
+    private val WORD_PARTS = listOf(
         Regex("""^[a-z0-9]+$"""),
         Regex("""^[A-Z][a-z0-9]*(?:[A-Z][a-z0-9]+)*$"""),
         Regex("""^[A-Z0-9]{1,6}$"""),
     )
+    private val ACRONYM = WORD_PARTS[2]
+    private val TRAILING_NUMBER = Regex("""^[^0-9]*[0-9]{0,4}$""")
+    private val EXTENSION = Regex("""^\.[A-Za-z0-9]{1,6}(?![A-Za-z0-9+/=_-])""")
+    private const val MAX_WORD = 32
 
-    private fun isPath(run: String): Boolean = run.contains('/') && run.split('/').all { piece ->
-        piece.isEmpty() || (piece.length < 32 && piece.split('_', '-').all { part ->
-            part.isNotEmpty() && PATH_PARTS.any { it.matches(part) }
-        })
+    private fun isWordPart(part: String): Boolean =
+        part.length < MAX_WORD && WORD_PARTS.any { it.matches(part) } && TRAILING_NUMBER.matches(part) &&
+            !(ACRONYM.matches(part) && CAPITAL.containsMatchIn(part) && DIGIT.containsMatchIn(part) && part.length > 3)
+
+    private fun isWords(text: String): Boolean = text.split('_', '-').all { it.isEmpty() || isWordPart(it) }
+
+    // A name is kept only where code names sit; quotes are not enough.
+    private fun isName(run: String, before: String, after: String): Boolean =
+        !DIGIT.containsMatchIn(run) && !run.contains('/') && isWords(run) &&
+            (after.startsWith("(") || after.startsWith(" (") || before.endsWith(".") || before == "::")
+
+    // A path needs its shape AND evidence: a leading '/' or a real extension.
+    private fun isPath(run: String, after: String): Boolean =
+        run.contains('/') && (run.startsWith("/") || EXTENSION.containsMatchIn(after)) &&
+            run.split('/').all { it.isEmpty() || (it.length < MAX_WORD && isWords(it)) }
+
+    /** Each long run becomes [token] unless it is a name or a path: 2 characters of context before, 8 after. */
+    private fun scrubLongRuns(text: String): String = LONG_RUN.replace(text) { match ->
+        val start = match.range.first
+        val end = match.range.last + 1
+        val before = text.substring(maxOf(0, start - 2), start)
+        val after = text.substring(end, minOf(text.length, end + 8))
+        if (isName(match.value, before, after) || isPath(match.value, after)) match.value else "[token]"
     }
 
     @JvmStatic
@@ -64,7 +93,7 @@ object ErrorScrub {
         out = IPV4.replace(out, "[ip]")
         out = IPV6_FULL.replace(out) { if (DIGIT.containsMatchIn(it.value)) "[ip]" else it.value }
         out = IPV6_SHORT.replace(out) { if (DIGIT.containsMatchIn(it.value)) "[ip]" else it.value }
-        out = LONG_RUN.replace(out) { if (DIGIT.containsMatchIn(it.value) && !isPath(it.value)) "[token]" else it.value }
+        out = scrubLongRuns(out)
         return out
     }
 

@@ -42,8 +42,15 @@ class ErrorCaptureTest {
         val json = javaClass.classLoader!!.getResource("scrub-vectors.json")!!.readText()
         val cases = Regex(""""in"\s*:\s*("(?:[^"\\]|\\.)*")\s*,\s*"out"\s*:\s*("(?:[^"\\]|\\.)*")""")
             .findAll(json).map { unquote(it.groupValues[1]) to unquote(it.groupValues[2]) }.toList()
-        assertTrue(cases.size >= 20)
-        for ((input, output) in cases) assertEquals(input, output, ErrorScrub.scrub(input))
+        assertTrue(cases.size >= 59)
+        assertTrue("scrub vectors version 7", Regex(""""version"\s*:\s*7\b""").containsMatchIn(json))
+        val wrong = cases.filter { (input, output) -> ErrorScrub.scrub(input) != output }
+            .map { (input, output) -> "$input -> ${ErrorScrub.scrub(input)} (want $output)" }
+        assertTrue(wrong.joinToString("\n"), wrong.isEmpty())
+        for ((input, _) in cases) {
+            val once = ErrorScrub.scrub(input)
+            assertEquals("idempotent: $input", once, ErrorScrub.scrub(once))
+        }
     }
 
     /** A JSON string literal's value: enough of JSON for the fixture. */
@@ -96,7 +103,8 @@ class ErrorCaptureTest {
     @Test
     fun `scrub leaves identifiers, frames and long paths with digits alone`() {
         val keep = listOf(
-            "OnPointerClickHandlerImplementationForTheMenu failed",
+            // Contract version 7: a long name stays where code names sit.
+            "at Menu.OnPointerClick_HandlerImplementation_ForTheMenu()",
             "at on_pointer_click_handler_for_the_menu (menu.gd:4)",
             "assets/sprites/player/idle.png",
             "at com.example.game.Kickoff.onKick(Kickoff.kt:12)",
@@ -106,6 +114,10 @@ class ErrorCaptureTest {
             "at com.example.game.level2.boss3.PhaseTwoController.update(PhaseTwoController.kt:88)",
         )
         for (text in keep) assertEquals(text, ErrorScrub.scrub(text))
+        // Outside a call or member place a long name is a token (version 6 kept it).
+        assertEquals("[token] failed", ErrorScrub.scrub("OnPointerClickHandlerImplementationForTheMenu failed"))
+        // One part of 32 or more characters is a token even in a call.
+        assertEquals("at Menu.[token]()", ErrorScrub.scrub("at Menu.OnPointerClickHandlerImplementationForTheMenu()"))
     }
 
     @Test
