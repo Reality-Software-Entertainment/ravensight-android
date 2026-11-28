@@ -22,6 +22,10 @@ Error capture scrub contract version 7. No API change.
   `/AB12/CD34/...` now become `[token]`. A long name with no call or member
   context, a name part of 32 or more characters and a relative folder with
   no extension are scrubbed too; that is the accepted cost.
+- A call counts only when no combining mark follows the `(`, a path piece
+  has no doubled, leading or trailing `_` or `-`, and a Windows home is
+  scrubbed after a digit too (`1C:\Users\ann` becomes `1~`). Each only
+  scrubs more.
 - The shared scrub vectors are version 7, and the test also checks that a
   second scrub changes nothing.
 

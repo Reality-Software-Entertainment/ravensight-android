@@ -24,8 +24,9 @@ package com.realityse.ravensight.core
  *     (`slot2`, `2026`, `UE5`; not `abc123def456` or `AB12`). Text is made
  *     of words when every `_` or `-` part is empty or a word part. A name
  *     has no digit and no `/`, is made of words and reads as code: followed
- *     by `(` or ` (`, or right after `.` or `::`. A path has a `/`, every
- *     piece empty or under 32 characters and made of words, and starts with
+ *     by `(` or ` (` with no combining mark after the `(`, or right after
+ *     `.` or `::`. A path has a `/`, every piece empty or under 32
+ *     characters and made of words with no empty part, and starts with
  *     `/` or is followed by a real extension: `.` and 1 to 6 letters or
  *     digits, then the end or a character outside the run alphabet.
  *
@@ -38,7 +39,7 @@ object ErrorScrub {
     private val GT_KEY = Regex("""\bgt_[A-Za-z0-9_]+""")
     private val EMAIL = Regex("""[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}""")
     private val HOME_UNIX = Regex("""/(?:Users|home)/[^/\\'"<>:\r\n]+""")
-    private val HOME_WINDOWS = Regex("""\b[A-Za-z]:[\\/](?:Users|Documents and Settings)[\\/][^/\\'"<>:\r\n]+""", RegexOption.IGNORE_CASE)
+    private val HOME_WINDOWS = Regex("""[A-Za-z]:[\\/](?:Users|Documents and Settings)[\\/][^/\\'"<>:\r\n]+""", RegexOption.IGNORE_CASE)
     private val IPV4 = Regex("""\b(?:\d{1,3}\.){3}\d{1,3}\b""")
     private val IPV6_FULL = Regex("""\b(?:[0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}\b""")
     private val IPV6_SHORT = Regex("""(?:\b[0-9a-fA-F]{1,4}(?::[0-9a-fA-F]{1,4}){0,6})?::(?:[0-9a-fA-F]{1,4}(?::[0-9a-fA-F]{1,4}){0,6}\b)?""")
@@ -61,15 +62,24 @@ object ErrorScrub {
 
     private fun isWords(text: String): Boolean = text.split('_', '-').all { it.isEmpty() || isWordPart(it) }
 
+    // A path piece has no empty part (no doubled, leading or trailing '_' or '-'), as in version 6.
+    private fun isPathWords(text: String): Boolean = text.split('_', '-').all { it.isNotEmpty() && isWordPart(it) }
+
+    private val COMBINING_MARK = Regex("""^[\u0300-\u036F\u1AB0-\u1AFF\u1DC0-\u1DFF\u20D0-\u20FF\uFE20-\uFE2F]""")
+
+    // A '(' at [at] with no combining mark right after it: a mark fails closed.
+    private fun callAt(after: String, at: Int): Boolean =
+        at < after.length && after[at] == '(' && !COMBINING_MARK.containsMatchIn(after.substring(at + 1))
+
     // A name is kept only where code names sit; quotes are not enough.
     private fun isName(run: String, before: String, after: String): Boolean =
         !DIGIT.containsMatchIn(run) && !run.contains('/') && isWords(run) &&
-            (after.startsWith("(") || after.startsWith(" (") || before.endsWith(".") || before == "::")
+            (callAt(after, 0) || (after.startsWith(" ") && callAt(after, 1)) || before.endsWith(".") || before == "::")
 
     // A path needs its shape AND evidence: a leading '/' or a real extension.
     private fun isPath(run: String, after: String): Boolean =
         run.contains('/') && (run.startsWith("/") || EXTENSION.containsMatchIn(after)) &&
-            run.split('/').all { it.isEmpty() || (it.length < MAX_WORD && isWords(it)) }
+            run.split('/').all { it.isEmpty() || (it.length < MAX_WORD && isPathWords(it)) }
 
     /** Each long run becomes [token] unless it is a name or a path: 2 characters of context before, 8 after. */
     private fun scrubLongRuns(text: String): String = LONG_RUN.replace(text) { match ->
