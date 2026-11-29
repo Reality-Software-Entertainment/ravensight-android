@@ -269,9 +269,9 @@ class TypedEventsTest {
     }
 
     @Test
-    fun `RS_KINDS lists the level and the typed kinds`() {
+    fun `RS_KINDS lists the level and the typed kinds and position`() {
         assertEquals(
-            listOf("level_start", "level_complete", "death", "none", "purchase", "resource", "progression", "error", "health"),
+            listOf("level_start", "level_complete", "death", "none", "purchase", "resource", "progression", "error", "health", "position"),
             RavensightConfig.RS_KINDS,
         )
     }
@@ -280,7 +280,7 @@ class TypedEventsTest {
     fun `the session request carries the sdk name and version`() {
         start()
         val body = JSONObject(http.requests.first { it.path == "/session" }.body!!)
-        assertEquals("android/0.6.1", body.getString("sdk"))
+        assertEquals("android/0.7.0", body.getString("sdk"))
     }
 
     // --- Health ------------------------------------------------------------
