@@ -26,6 +26,14 @@ Error capture scrub contract version 8.
 * Every scrub rule now runs in time linear in its input, so a long hostile
   log line can no longer stall the thread that logged it. The shared scrub
   vectors are version 8 (132 cases and 51 timing cases).
+## Unreleased
+
+### Changed
+
+- Screenshot uploads only go to Ravensight's own file host (or today's
+  storage host until the switch), and are refused before sending
+  otherwise, with `invalid_upload`. Uploads never follow a redirect; a
+  redirect answer is a failed upload.
 
 ## [0.6.1] - 2026-11-28
 

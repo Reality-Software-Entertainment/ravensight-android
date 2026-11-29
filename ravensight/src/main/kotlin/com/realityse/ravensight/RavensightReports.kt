@@ -2,6 +2,7 @@ package com.realityse.ravensight
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import com.realityse.ravensight.core.UploadHost
 import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
@@ -82,11 +83,15 @@ data class RavensightReportResult(val receipt: RavensightReportReceipt? = null, 
 
 /** Storage has a separate byte transport: account/session/playtest headers never go to it. */
 internal fun interface ReportUpload { fun upload(url: String, fields: Map<String, String>, bytes: ByteArray): HttpResult }
-internal class ReportHttpUpload(private val timeout: Int) : ReportUpload {
+/** Never follows a redirect: a 3xx answer is returned as it is, a failed upload. */
+internal class ReportHttpUpload(
+    private val timeout: Int,
+    private val open: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection },
+) : ReportUpload {
     override fun upload(url: String, fields: Map<String, String>, bytes: ByteArray): HttpResult {
         var connection: HttpURLConnection? = null
         return try {
-            if (!url.startsWith("https://")) return HttpResult(0, "", null)
+            if (!UploadHost.allowed(url)) return HttpResult(0, "", null)
             val boundary = "ravensight" + Ravensight.randomHex(16)
             val body = ByteArrayOutputStream()
             fun append(text: String) { body.write(text.toByteArray(Charsets.UTF_8)) }
@@ -96,7 +101,7 @@ internal class ReportHttpUpload(private val timeout: Int) : ReportUpload {
             }
             append("--$boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"screenshot\"\r\nContent-Type: application/octet-stream\r\n\r\n")
             body.write(bytes); append("\r\n--$boundary--\r\n")
-            connection = URL(url).openConnection() as HttpURLConnection
+            connection = open(URL(url))
             connection.requestMethod = "POST"; connection.connectTimeout = timeout; connection.readTimeout = timeout
             connection.instanceFollowRedirects = false; connection.doOutput = true
             connection.setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
@@ -134,7 +139,8 @@ internal class ReportSubmission(
                 val bytes = report.imageBytes() ?: run { finish(RavensightReportResult(error = "submission_conflict")); return }
                 val form = request("POST", "/$id/upload", JSONObject(), setOf(200)) ?: return
                 val url = form.optString("url"); val fields = form.optJSONObject("fields")
-                if (!url.startsWith("https://") || fields == null || fields.length() > 50 || form.toString().toByteArray().size > 64000) { finish(RavensightReportResult(error = "invalid_upload")); return }
+                // The upload host check runs before any connection is opened: a refused address sends nothing.
+                if (!UploadHost.allowed(url) || fields == null || fields.length() > 50 || form.toString().toByteArray().size > 64000) { finish(RavensightReportResult(error = "invalid_upload")); return }
                 if (!gate()) return
                 val response = try { upload.upload(url, fields.keys().asSequence().associateWith { fields.getString(it) }, bytes) } catch (_: Exception) { HttpResult(0, "", null) }
                 if (!gate()) return
