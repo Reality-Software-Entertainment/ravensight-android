@@ -44,7 +44,7 @@ Then add the dependency (`app/build.gradle.kts`):
 
 ```kotlin
 dependencies {
-    implementation("com.github.Reality-Software-Entertainment.ravensight-android:ravensight:v0.6.0")
+    implementation("com.github.Reality-Software-Entertainment.ravensight-android:ravensight:v0.6.1")
 }
 ```
 
@@ -326,7 +326,9 @@ events keep their place and captures are dropped first.
 
 What is never sent: before queueing, the SDK replaces emails with
 `[email]`, bearer tokens, JWTs, `gt_` keys and long runs that look like
-secrets with `[token]`, IP addresses with `[ip]` and home directories (the
+secrets with `[token]` (a run of 32 or more characters is kept only as a
+code name, such as a method after `.`, or a file path that starts with `/`
+or ends in a real extension, every part under 32 characters), IP addresses with `[ip]` and home directories (the
 whole name, spaces included) with `~`, and drops a URL's query and fragment. The message is cut to 200
 characters and the stack to 2,000. Text you pass to `trackError` is sent as
 you wrote it and scrubbed by the server.
