@@ -47,11 +47,21 @@ object ErrorScrub {
     private const val WORD = """A-Za-z0-9_+.\-\u0080-\u009F\u00A1-\u167F\u1681-\u1FFF\u200B-\u2027\u202A-\u202E\u2030-\u205E\u2060-\u2FFF\u3001-\uFEFE\uFF00-\x{10FFFF}"""
     /** Version 7's URL rule, unchanged. */
     private val URL_QUERY = Regex("""(?<![a-zA-Z0-9+.-])([a-zA-Z][a-zA-Z0-9+.-]*://)(?:[^$WS/?#'"<>]*@)?([^$WS?#'"<>]*)(?:[?#][^$WS'"<>]*)?""")
-    private val BEARER = Regex("""${B}Bearer[$WS]+[A-Za-z0-9\-._~+/]+=*""", RegexOption.IGNORE_CASE)
+    // No pattern takes IGNORE_CASE: on a device the regex engine folds case
+    // the Unicode way (the long s and the Kelvin sign fold into ASCII
+    // letters), so both ASCII cases are spelled out (contract version 8).
+    private val BEARER = Regex("""${B}[Bb][Ee][Aa][Rr][Ee][Rr][$WS]+[A-Za-z0-9\-._~+/]+=*""")
     private val GT_KEY = Regex("""${B}gt_[A-Za-z0-9_]+""")
     private val EMAIL = Regex("""(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}""")
+    // Contract version 8: an address glued to the end of the one before it
+    // (`a@b.com_c@d.com`) starts inside a run, where the lookbehind hides it.
+    // The email rule is version 7's; a pass after the long runs turns every
+    // address that starts right after an `[email]` into `[email]` too, as
+    // many times in a row as it finds one. It starts only at an `[email]`,
+    // so it is linear.
+    private val EMAIL_AT = Regex("""[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}""")
     private val HOME_UNIX = Regex("""/(?:Users|home)/[^/\\'"<>:\r\n]*""")
-    private val HOME_WINDOWS = Regex("""[A-Za-z]:[\\/](?:Users|Documents and Settings)[\\/][^/\\'"<>:\r\n]*""", RegexOption.IGNORE_CASE)
+    private val HOME_WINDOWS = Regex("""[A-Za-z]:[\\/](?:[Uu][Ss][Ee][Rr][Ss]|[Dd][Oo][Cc][Uu][Mm][Ee][Nn][Tt][Ss] [Aa][Nn][Dd] [Ss][Ee][Tt][Tt][Ii][Nn][Gg][Ss])[\\/][^/\\'"<>:\r\n]*""")
     private val IPV4 = Regex("""$B(?:[0-9]{1,3}\.){3}[0-9]{1,3}$E""")
     private val IPV6_FULL = Regex("""$B(?:[0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}$E""")
     private val IPV6_SHORT = Regex("""(?:$B[0-9a-fA-F]{1,4}(?::[0-9a-fA-F]{1,4}){0,6})?::(?:[0-9a-fA-F]{1,4}(?::[0-9a-fA-F]{1,4}){0,6}$E)?""")
@@ -113,6 +123,32 @@ object ErrorScrub {
         if (isName(match.value, before, after) || isPath(match.value, after)) match.value else "[token]"
     }
 
+    private const val EMAIL_PLACEHOLDER = "[email]"
+
+    private fun replaceGluedEmails(text: String): String {
+        var out: StringBuilder? = null
+        var copied = 0
+        var at = text.indexOf(EMAIL_PLACEHOLDER)
+        while (at >= 0) {
+            var end = at + EMAIL_PLACEHOLDER.length
+            var glued = 0
+            while (true) {
+                val next = EMAIL_AT.matchAt(text, end) ?: break
+                glued++
+                end = next.range.last + 1
+            }
+            if (glued > 0) {
+                val builder = out ?: StringBuilder(text.length).also { out = it }
+                builder.append(text, copied, at)
+                repeat(glued + 1) { builder.append(EMAIL_PLACEHOLDER) }
+                copied = end
+            }
+            at = if (end >= text.length) -1 else text.indexOf(EMAIL_PLACEHOLDER, end)
+        }
+        val builder = out ?: return text
+        return builder.append(text, copied, text.length).toString()
+    }
+
     private fun isJwtChar(c: Char): Boolean =
         c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9' || c == '_' || c == '-'
 
@@ -154,7 +190,7 @@ object ErrorScrub {
 
     /**
      * The server's order: URL, Bearer, JWT, gt_, email, Windows home, Unix
-     * home, IPv4, IPv6 full, IPv6 short, long runs, IPv4-mapped IPv6, then
+     * home, IPv4, IPv6 full, IPv6 short, long runs, glued emails, IPv4-mapped IPv6, then
      * the last URL passes (userinfo, query and fragment).
      */
     @JvmStatic
@@ -171,6 +207,7 @@ object ErrorScrub {
         out = IPV6_FULL.replace(out, "[ip]")
         out = IPV6_SHORT.replace(out) { if (DIGIT.containsMatchIn(it.value)) "[ip]" else it.value }
         out = scrubLongRuns(out)
+        out = replaceGluedEmails(out)
         out = IPV6_MAPPED.replace(out) { if (it.value.contains("::")) "[ip]" else it.value }
         out = URL_USERINFO_LAST.replace(out) { it.groupValues[1] }
         return URL_QUERY_LAST.replace(out) { it.groupValues[1] + it.groupValues[2] }

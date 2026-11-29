@@ -42,11 +42,12 @@ class ErrorCaptureTest {
         val json = javaClass.classLoader!!.getResource("scrub-vectors.json")!!.readText()
         val cases = Regex(""""in"\s*:\s*("(?:[^"\\]|\\.)*")\s*,\s*"out"\s*:\s*("(?:[^"\\]|\\.)*")""")
             .findAll(json).map { unquote(it.groupValues[1]) to unquote(it.groupValues[2]) }.toList()
-        assertTrue(cases.size >= 110)
+        assertEquals(132, cases.size)
         assertTrue("scrub vectors version 8", Regex(""""version"\s*:\s*8\b""").containsMatchIn(json))
         val wrong = cases.filter { (input, output) -> ErrorScrub.scrub(input) != output }
             .map { (input, output) -> "$input -> ${ErrorScrub.scrub(input)} (want $output)" }
         assertTrue(wrong.joinToString("\n"), wrong.isEmpty())
+        for ((_, output) in cases) assertEquals("stable: $output", output, ErrorScrub.scrub(output))
         for ((input, _) in cases) {
             val once = ErrorScrub.scrub(input)
             assertEquals("idempotent: $input", once, ErrorScrub.scrub(once))
@@ -66,7 +67,7 @@ class ErrorCaptureTest {
         val str = """("(?:[^"\\]|\\.)*")"""
         val cases = Regex(""""prefix"\s*:\s*$str\s*,\s*"repeat"\s*:\s*$str\s*,\s*"suffix"\s*:\s*$str""")
             .findAll(timing).map { Triple(unquote(it.groupValues[1]), unquote(it.groupValues[2]), unquote(it.groupValues[3])) }.toList()
-        assertTrue(cases.size >= 45)
+        assertEquals(51, cases.size)
         val slow = cases.mapNotNull { (prefix, unit, suffix) ->
             val input = prefix + unit.repeat((length + unit.length - 1) / unit.length) + suffix
             val started = System.nanoTime()
