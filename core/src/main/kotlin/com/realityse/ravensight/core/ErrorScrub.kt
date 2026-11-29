@@ -33,18 +33,41 @@ package com.realityse.ravensight.core
  * Manual `trackError` text is not scrubbed here: the server scrubs it.
  */
 object ErrorScrub {
-    private val URL_QUERY = Regex("""\b([a-zA-Z][a-zA-Z0-9+.\-]*://)(?:[^\s/?#'"<>]*@)?([^\s?#'"<>]*)(?:[?#][^\s'"<>]*)?""")
-    private val BEARER = Regex("""\bBearer\s+[A-Za-z0-9\-._~+/]+=*""", RegexOption.IGNORE_CASE)
-    private val JWT = Regex("""\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*""")
-    private val GT_KEY = Regex("""\bgt_[A-Za-z0-9_]+""")
-    private val EMAIL = Regex("""[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}""")
+    // Contract version 8 (revision 3). The JVM's and the device's `\b`, `\d`
+    // and `\s` differ from the server's, so every boundary is an explicit
+    // ASCII lookaround, every digit [0-9] and every whitespace the JS set
+    // spelled out. Every pattern that starts with a repeated class has a
+    // lookbehind for that class, so a match is tried only where a run
+    // starts: linear time.
+    private const val B = """(?<![A-Za-z0-9_])"""
+    private const val E = """(?![A-Za-z0-9_])"""
+    /** The JS whitespace set, for use inside a class. */
+    private const val WS = """\t\n\u000B\f\r \u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000\uFEFF"""
+    /** A word character of the last URL passes: ASCII letters and digits, `_ + . -`, and every code point outside ASCII that is not whitespace. */
+    private const val WORD = """A-Za-z0-9_+.\-\u0080-\u009F\u00A1-\u167F\u1681-\u1FFF\u200B-\u2027\u202A-\u202E\u2030-\u205E\u2060-\u2FFF\u3001-\uFEFE\uFF00-\x{10FFFF}"""
+    /** Version 7's URL rule, unchanged. */
+    private val URL_QUERY = Regex("""(?<![a-zA-Z0-9+.-])([a-zA-Z][a-zA-Z0-9+.-]*://)(?:[^$WS/?#'"<>]*@)?([^$WS?#'"<>]*)(?:[?#][^$WS'"<>]*)?""")
+    private val BEARER = Regex("""${B}Bearer[$WS]+[A-Za-z0-9\-._~+/]+=*""", RegexOption.IGNORE_CASE)
+    private val GT_KEY = Regex("""${B}gt_[A-Za-z0-9_]+""")
+    private val EMAIL = Regex("""(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}""")
     private val HOME_UNIX = Regex("""/(?:Users|home)/[^/\\'"<>:\r\n]*""")
     private val HOME_WINDOWS = Regex("""[A-Za-z]:[\\/](?:Users|Documents and Settings)[\\/][^/\\'"<>:\r\n]*""", RegexOption.IGNORE_CASE)
-    private val IPV4 = Regex("""\b(?:\d{1,3}\.){3}\d{1,3}\b""")
-    private val IPV6_FULL = Regex("""\b(?:[0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}\b""")
-    private val IPV6_SHORT = Regex("""(?:\b[0-9a-fA-F]{1,4}(?::[0-9a-fA-F]{1,4}){0,6})?::(?:[0-9a-fA-F]{1,4}(?::[0-9a-fA-F]{1,4}){0,6}\b)?""")
-    private val LONG_RUN = Regex("""[A-Za-z0-9+/=_-]{32,}""")
-    private val DIGIT = Regex("""\d""")
+    private val IPV4 = Regex("""$B(?:[0-9]{1,3}\.){3}[0-9]{1,3}$E""")
+    private val IPV6_FULL = Regex("""$B(?:[0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}$E""")
+    private val IPV6_SHORT = Regex("""(?:$B[0-9a-fA-F]{1,4}(?::[0-9a-fA-F]{1,4}){0,6})?::(?:[0-9a-fA-F]{1,4}(?::[0-9a-fA-F]{1,4}){0,6}$E)?""")
+    // A short form that ends in an IPv4 address (`::ffff:1.2.3.4`, already
+    // `::ffff:[ip]` here): hex digits and colons holding `::` right before
+    // `:[ip]`. After the long runs, so it never starts inside one.
+    private val IPV6_MAPPED = Regex("""(?<![0-9A-Fa-f:])[0-9A-Fa-f:]*:\[ip\]""")
+    // The last URL passes, after the long runs, so they only remove more than
+    // version 7: the scheme is the whole word before `://` (maybe empty) from
+    // a word boundary. Userinfo after every `://` first (the path is not
+    // consumed, so a nested URL loses it too), then the query and fragment,
+    // which run through `(` and `)`.
+    private val URL_USERINFO_LAST = Regex("""(?<![$WORD])([$WORD]*://)[^$WS/?#'"<>]*@""")
+    private val URL_QUERY_LAST = Regex("""(?<![$WORD])([$WORD]*://)([^$WS?#'"<>]*)(?:[?#][^$WS'"<>]*)?""")
+    private val LONG_RUN = Regex("""(?<![A-Za-z0-9+/=_-])[A-Za-z0-9+/=_-]{32,}""")
+    private val DIGIT = Regex("""[0-9]""")
     private val CAPITAL = Regex("""[A-Z]""")
     private val WORD_PARTS = listOf(
         Regex("""^[a-z0-9]+$"""),
@@ -90,21 +113,67 @@ object ErrorScrub {
         if (isName(match.value, before, after) || isPath(match.value, after)) match.value else "[token]"
     }
 
+    private fun isJwtChar(c: Char): Boolean =
+        c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9' || c == '_' || c == '-'
+
+    private fun jwtSegmentEnd(text: String, start: Int): Int {
+        var at = start
+        while (at < text.length && isJwtChar(text[at])) at++
+        return at
+    }
+
+    /**
+     * Version 7's JWT rule, `eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*`
+     * after an ASCII word boundary, in linear time (contract version 8): when
+     * the first start in a `[A-Za-z0-9_-]` segment fails, every later start
+     * in it fails the same way, so the rest of the segment is skipped.
+     */
+    private fun replaceJwts(text: String): String {
+        var out: StringBuilder? = null
+        var copied = 0
+        var at = 0
+        while (at + 3 <= text.length) {
+            val start = text.indexOf("eyJ", at)
+            if (start < 0) break
+            if (start > 0 && isJwtChar(text[start - 1]) && text[start - 1] != '-') { at = start + 1; continue }
+            val first = jwtSegmentEnd(text, start + 3)
+            var end = -1
+            if (first > start + 3 && first < text.length && text[first] == '.') {
+                val second = jwtSegmentEnd(text, first + 1)
+                if (second > first + 1 && second < text.length && text[second] == '.') end = jwtSegmentEnd(text, second + 1)
+            }
+            if (end < 0) { at = jwtSegmentEnd(text, start); continue }
+            val builder = out ?: StringBuilder(text.length).also { out = it }
+            builder.append(text, copied, start).append("[token]")
+            copied = end
+            at = end
+        }
+        val builder = out ?: return text
+        return builder.append(text, copied, text.length).toString()
+    }
+
+    /**
+     * The server's order: URL, Bearer, JWT, gt_, email, Windows home, Unix
+     * home, IPv4, IPv6 full, IPv6 short, long runs, IPv4-mapped IPv6, then
+     * the last URL passes (userinfo, query and fragment).
+     */
     @JvmStatic
     fun scrub(text: String): String {
         if (text.isEmpty()) return text
         var out = URL_QUERY.replace(text) { it.groupValues[1] + it.groupValues[2] }
         out = BEARER.replace(out, "[token]")
-        out = JWT.replace(out, "[token]")
+        out = replaceJwts(out)
         out = GT_KEY.replace(out, "[token]")
         out = EMAIL.replace(out, "[email]")
         out = HOME_WINDOWS.replace(out, "~")
         out = HOME_UNIX.replace(out, "~")
         out = IPV4.replace(out, "[ip]")
-        out = IPV6_FULL.replace(out) { if (DIGIT.containsMatchIn(it.value)) "[ip]" else it.value }
+        out = IPV6_FULL.replace(out, "[ip]")
         out = IPV6_SHORT.replace(out) { if (DIGIT.containsMatchIn(it.value)) "[ip]" else it.value }
         out = scrubLongRuns(out)
-        return out
+        out = IPV6_MAPPED.replace(out) { if (it.value.contains("::")) "[ip]" else it.value }
+        out = URL_USERINFO_LAST.replace(out) { it.groupValues[1] }
+        return URL_QUERY_LAST.replace(out) { it.groupValues[1] + it.groupValues[2] }
     }
 
     /**
@@ -129,7 +198,7 @@ object ErrorScrub {
      */
     @JvmStatic
     fun messageTemplate(message: String): String = message
-        .replace(Regex("""\b[a-zA-Z][a-zA-Z0-9+.\-]*://\S+"""), "<url>")
+        .replace(Regex("""(?<![a-zA-Z0-9+.-])[a-zA-Z][a-zA-Z0-9+.-]*://\S+"""), "<url>")
         .replace(Regex(""""[^"\n]*"|'[^'\n]*'|`[^`\n]*`"""), "<str>")
         .replace(Regex("""\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b"""), "<id>")
         .replace(Regex("""\b(?:0x)?[0-9a-fA-F]{8,}\b"""), "<hex>")

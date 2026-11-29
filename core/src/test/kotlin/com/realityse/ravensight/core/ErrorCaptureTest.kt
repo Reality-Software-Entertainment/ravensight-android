@@ -42,8 +42,8 @@ class ErrorCaptureTest {
         val json = javaClass.classLoader!!.getResource("scrub-vectors.json")!!.readText()
         val cases = Regex(""""in"\s*:\s*("(?:[^"\\]|\\.)*")\s*,\s*"out"\s*:\s*("(?:[^"\\]|\\.)*")""")
             .findAll(json).map { unquote(it.groupValues[1]) to unquote(it.groupValues[2]) }.toList()
-        assertTrue(cases.size >= 70)
-        assertTrue("scrub vectors version 7", Regex(""""version"\s*:\s*7\b""").containsMatchIn(json))
+        assertTrue(cases.size >= 110)
+        assertTrue("scrub vectors version 8", Regex(""""version"\s*:\s*8\b""").containsMatchIn(json))
         val wrong = cases.filter { (input, output) -> ErrorScrub.scrub(input) != output }
             .map { (input, output) -> "$input -> ${ErrorScrub.scrub(input)} (want $output)" }
         assertTrue(wrong.joinToString("\n"), wrong.isEmpty())
@@ -51,6 +51,30 @@ class ErrorCaptureTest {
             val once = ErrorScrub.scrub(input)
             assertEquals("idempotent: $input", once, ErrorScrub.scrub(once))
         }
+    }
+
+    /**
+     * Contract version 8: every rule is linear, so each shared timing case (a
+     * long hostile input through the raw scrub, no cut) finishes in time.
+     */
+    @Test
+    fun `scrub finishes every shared timing case in time`() {
+        val json = javaClass.classLoader!!.getResource("scrub-vectors.json")!!.readText()
+        val timing = json.substring(json.indexOf("\"timing\""))
+        val length = Regex(""""length"\s*:\s*(\d+)""").find(timing)!!.groupValues[1].toInt()
+        val maxMs = Regex(""""max_ms"\s*:\s*(\d+)""").find(timing)!!.groupValues[1].toLong()
+        val str = """("(?:[^"\\]|\\.)*")"""
+        val cases = Regex(""""prefix"\s*:\s*$str\s*,\s*"repeat"\s*:\s*$str\s*,\s*"suffix"\s*:\s*$str""")
+            .findAll(timing).map { Triple(unquote(it.groupValues[1]), unquote(it.groupValues[2]), unquote(it.groupValues[3])) }.toList()
+        assertTrue(cases.size >= 45)
+        val slow = cases.mapNotNull { (prefix, unit, suffix) ->
+            val input = prefix + unit.repeat((length + unit.length - 1) / unit.length) + suffix
+            val started = System.nanoTime()
+            ErrorScrub.scrub(input)
+            val ms = (System.nanoTime() - started) / 1_000_000
+            if (ms >= maxMs) "$prefix$unit$suffix: $ms ms" else null
+        }
+        assertTrue(slow.joinToString("\n"), slow.isEmpty())
     }
 
     /** A JSON string literal's value: enough of JSON for the fixture. */
@@ -90,7 +114,8 @@ class ErrorCaptureTest {
     @Test
     fun `ipv6 needs a digit`() {
         assertEquals("at Face::Add (face.cpp:12)", ErrorScrub.scrub("at Face::Add (face.cpp:12)"))
-        assertEquals("dead:beef:cafe:face:dead:beef:cafe:face", ErrorScrub.scrub("dead:beef:cafe:face:dead:beef:cafe:face"))
+        // A full eight-group address is an address with or without a digit, as on the server.
+        assertEquals("[ip]", ErrorScrub.scrub("dead:beef:cafe:face:dead:beef:cafe:face"))
         assertEquals("[ip]", ErrorScrub.scrub("fe80::1"))
     }
 
