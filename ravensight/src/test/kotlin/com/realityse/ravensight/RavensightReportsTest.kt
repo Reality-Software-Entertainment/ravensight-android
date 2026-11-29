@@ -26,20 +26,22 @@ class RavensightReportsTest {
     private var uploadStatus = 204
     private var uploaded: ByteArray? = null
     private var onUpload: (() -> Unit)? = null
+    private var grantUrl = "https://files.ravensight.io/reports/"
+    private var uploadCalls = 0
     private val results = mutableListOf<RavensightReportResult>()
     @Before fun before() { Ravensight.resetForTest(); Ravensight.prefs(app).edit().clear().commit() }
     @After fun after() { Ravensight.resetForTest() }
     private fun initialize(enabled: Boolean = true, key: String = "gt_live_test") {
         http.override = { request -> when {
             request.path == "/reports" -> HttpResult(201, if (JSONObject(request.body!!).getBoolean("image")) "{\"id\":\"report_123\",\"status\":\"pending\"}" else "{\"id\":\"report_123\",\"status\":\"complete\",\"usageEvents\":1}", null)
-            request.path.endsWith("/upload") -> HttpResult(200, "{\"url\":\"https://storage.test/upload\",\"fields\":{\"key\":\"capture\",\"policy\":\"signed\"}}", null)
+            request.path.endsWith("/upload") -> HttpResult(200, JSONObject().put("url", grantUrl).put("fields", JSONObject().put("key", "capture").put("policy", "signed")).toString(), null)
             request.path.endsWith("/finalize") -> HttpResult(202, "{\"status\":\"processing\"}", null)
             request.path == "/reports/report_123" -> HttpResult(200, "{\"status\":\"complete\",\"reportId\":\"stored\",\"usageEvents\":20001}", null)
             else -> null
         } }
         Ravensight.initialize(app, RavensightConfig(ingestKey = key, apiUrl = "https://api.example.test", enabled = enabled), null,
             RavensightDeps(transport = http, worker = worker, clockMs = { now }, mainPost = { it.run() }, observeProcessLifecycle = false, registerActivityCallbacks = false,
-                reportUpload = ReportUpload { url, fields, bytes -> assertEquals("https://storage.test/upload", url); assertEquals("signed", fields["policy"]); uploaded = bytes.copyOf(); onUpload?.invoke(); HttpResult(uploadStatus, "", null) }))
+                reportUpload = ReportUpload { url, fields, bytes -> uploadCalls++; assertEquals(grantUrl, url); assertEquals("signed", fields["policy"]); uploaded = bytes.copyOf(); onUpload?.invoke(); HttpResult(uploadStatus, "", null) }))
         worker.runDue(); Ravensight.controllerForTest!!.onForegroundSignal(); worker.runDue()
     }
     private fun png(): ByteArray { val bytes = ByteArrayOutputStream(); Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.PNG, 100, bytes); return bytes.toByteArray() }
@@ -62,6 +64,43 @@ class RavensightReportsTest {
         val original = http.requests.last { it.path == "/reports" }
         uploadStatus = 204; submit(report); poll()
         val retry = http.requests.last { it.path == "/reports" }; assertEquals(original.body, retry.body); assertEquals(original.headers, retry.headers); assertNotNull(results.last().receipt)
+    }
+    @Test fun aRefusedUploadAddressSendsNothing() {
+        initialize()
+        val refused = listOf("https://storage.test/upload", "http://files.ravensight.io/reports/", "https://files.ravensight.io@example.com/",
+            "https://files.ravensight.io:443/reports/", "https://a.files.ravensight.io/", "https://files.ravensight.io./reports/")
+        for (address in refused) {
+            grantUrl = address; val finalized = http.paths().count { it.endsWith("/finalize") }
+            submit(RavensightReport("Refused", screenshotData = png()))
+            assertEquals(address, "invalid_upload", results.last().error)
+            assertEquals(address, finalized, http.paths().count { it.endsWith("/finalize") })
+        }
+        assertEquals(refused.size, http.paths().count { it.endsWith("/upload") })
+        assertEquals("nothing is sent to a refused address", 0, uploadCalls)
+    }
+    @Test fun aRedirectAnswerToTheUploadIsAFailedUpload() {
+        initialize(); uploadStatus = 302
+        submit(RavensightReport("Moved", screenshotData = png()))
+        assertEquals("upload_failed", results.single().error); assertEquals(302, results.single().httpStatus)
+        assertFalse(http.paths().any { it.endsWith("/finalize") })
+    }
+    @Test fun theHttpUploadNeverFollowsARedirectAndChecksTheAddressFirst() {
+        val opened = mutableListOf<RecordingConnection>()
+        val upload = ReportHttpUpload(1000) { url -> RecordingConnection(url).also { opened += it } }
+        assertEquals(0, upload.upload("https://storage.test/upload", mapOf("key" to "k"), byteArrayOf(1)).status)
+        assertTrue("a refused address opens no connection", opened.isEmpty())
+        val result = upload.upload("https://files.ravensight.io/reports/", mapOf("key" to "k"), byteArrayOf(1, 2, 3))
+        assertEquals("the 3xx comes back as the answer", 302, result.status)
+        assertFalse("redirects are off", opened.single().instanceFollowRedirects)
+        assertEquals("POST", opened.single().requestMethod)
+    }
+    /** Answers every request with a 302 and records how it was configured; nothing touches the network. */
+    private class RecordingConnection(url: java.net.URL) : java.net.HttpURLConnection(url) {
+        override fun connect() {}
+        override fun disconnect() {}
+        override fun usingProxy() = false
+        override fun getOutputStream(): java.io.OutputStream = ByteArrayOutputStream()
+        override fun getResponseCode(): Int = 302
     }
     @Test fun expiredSessionNeverAutoRetriesOrOpensAnotherSession() {
         initialize(); val original = http.override; http.override = { if (it.path == "/reports") HttpResult(401, "{\"error\":\"invalid_session\"}", null) else original?.invoke(it) }

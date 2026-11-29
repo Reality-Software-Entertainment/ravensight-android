@@ -855,6 +855,10 @@ uses the same report. Capture timestamps expire after 24 hours.
 
 Text reports use 1 event; screenshot reports use 20,001 events under the existing
 Player Reports contract. Presigned storage uploads receive no SDK credentials.
+Screenshot uploads only go to Ravensight's own file host (or today's storage
+host until the switch). Any other upload address is refused before anything is
+sent, with `invalid_upload`. The upload never follows a redirect: a redirect
+answer is a failed upload (`upload_failed`).
 The API does not capture the screen or invoke AI automatically.
 
 Validation uses Robolectric native bitmap encoding/decoding plus stub API and
