@@ -61,7 +61,7 @@ import org.json.JSONObject
 object Ravensight {
 
     /** This SDK's version. */
-    const val VERSION: String = "0.6.1"
+    const val VERSION: String = "0.7.0"
 
     internal const val TAG = "Ravensight"
     internal const val PREFS = "ravensight"
@@ -585,6 +585,36 @@ object Ravensight {
         }
     }
 
+    /**
+     * Samples where the player is for Level heatmaps, at the interval the
+     * game's settings give (`positionSampling.intervalSeconds` on the settings
+     * and session answers: 2, 5, 10, 30 or 60 seconds; absent or anything else
+     * is off, so nothing is sent until the studio turns it on).
+     *
+     * [provider] is called on the main thread at each tick and returns where
+     * the player is, or null when there is nothing to sample. Each sample is
+     * one `rs_position` event with `rs_kind` `position`, `rs_x`, `rs_y` and
+     * `level`, queued like [track], so consent, the queue and batching apply.
+     * At most 3,600 samples a session; none without consent, while tracking is
+     * off or stopped, or while the app is in the background. A provider that
+     * throws, or returns a coordinate that is not finite or a blank level,
+     * sends nothing and logs one warning. Calling it again replaces the
+     * provider. Returns false before [initialize] and while inert (no key).
+     */
+    @JvmStatic
+    fun samplePositions(provider: RavensightPositionProvider): Boolean = safely("samplePositions", false) {
+        controller?.samplePositions(provider) ?: false
+    }
+
+    /** Stops sampling positions. Safe to call at any time. */
+    @JvmStatic
+    fun stopSamplingPositions() = safely("stopSamplingPositions") { controller?.stopSamplingPositions() }
+
+    /** True while the sampling timer runs. False before [initialize]. */
+    @JvmStatic
+    val isSamplingPositions: Boolean
+        get() = controller?.samplingPositions ?: false
+
     /** Replaces the listener passed to [initialize]. Null clears it. */
     @JvmStatic
     fun setListener(listener: RavensightListener?) = safely("setListener") {
@@ -769,6 +799,20 @@ object Ravensight {
             }
         }
         private val tickRunnableRef: Runnable get() = tickRunnable
+
+        // Sampled positions. The provider is set from any thread and read on
+        // the worker; the rest is the worker's.
+        @Volatile private var positionProvider: RavensightPositionProvider? = null
+        /** Mirror: the sampling timer is running. */
+        @Volatile var samplingPositions = false
+        /** The interval from the last settings or session answer, 0 when off. */
+        internal var positionSeconds = 0
+        /** The interval the running timer was scheduled with, 0 when none runs. */
+        internal var positionTimerSeconds = 0
+        /** Samples sent in the session [positionGeneration]. */
+        internal var positionCount = 0
+        private var positionGeneration = -1L
+        private val positionRunnable = Runnable { runSafely("position timer") { positionTimerFired() } }
 
         init {
             if (inert) {
@@ -1080,6 +1124,102 @@ object Ravensight {
 
         fun fetchSuggestions() {
             post("fetchSuggestions") { requestSuggestions() }
+        }
+
+        // --- Sampled positions ----------------------------------------------------
+
+        fun samplePositions(provider: RavensightPositionProvider): Boolean {
+            if (inert) return false
+            positionProvider = provider
+            post("samplePositions") {}
+            return true
+        }
+
+        fun stopSamplingPositions() {
+            if (inert) return
+            positionProvider = null
+            post("stopSamplingPositions") {}
+        }
+
+        /** Worker: reads `positionSampling` from a settings or session answer. Every answer decides. */
+        private fun readPositionSampling(json: JSONObject?) {
+            positionSeconds = PositionSampling.intervalSeconds(json)
+        }
+
+        /** Worker: true while samples may be taken (the cap aside). */
+        private fun positionWanted(): Boolean =
+            positionProvider != null && positionSeconds > 0 && foregrounded && inForeground &&
+                core.isActive && effectiveEnabled()
+
+        /**
+         * Worker, from [publish]: starts, restarts or stops the sampling timer to
+         * match the provider, the interval from the last answer and the state. A
+         * new interval restarts it.
+         */
+        private fun syncPositionTimer() {
+            if (inert) return
+            val want = positionWanted()
+            if (positionTimerSeconds != 0 && (!want || positionTimerSeconds != positionSeconds)) {
+                worker.remove(positionRunnable)
+                positionTimerSeconds = 0
+            }
+            if (want && positionTimerSeconds == 0) {
+                positionTimerSeconds = positionSeconds
+                worker.postDelayed(positionRunnable, positionSeconds * 1000L)
+            }
+            samplingPositions = positionTimerSeconds != 0
+        }
+
+        private fun positionTimerFired() {
+            if (positionTimerSeconds == 0) return
+            worker.postDelayed(positionRunnable, positionTimerSeconds * 1000L)
+            samplePositionNow()
+        }
+
+        /** Worker: true when a sample may be taken now and the session's cap has room. */
+        private fun positionAllowed(): Boolean {
+            if (!positionWanted()) return false
+            val generation = core.stats.sessions
+            if (positionGeneration != generation) {
+                positionGeneration = generation
+                positionCount = 0
+            }
+            return positionCount < PositionSampling.MAX_SAMPLES
+        }
+
+        /**
+         * Worker: one tick. Asks the game where the player is on the main thread
+         * and queues one sample back on the worker. Nothing the provider throws
+         * reaches the game.
+         */
+        internal fun samplePositionNow() {
+            if (!positionAllowed()) return
+            val provider = positionProvider ?: return
+            mainPost(Runnable {
+                val position = try {
+                    provider.position()
+                } catch (t: Throwable) {
+                    post("position") {
+                        logOnce("position_threw", Log.WARN, "samplePositions: the position provider threw; no sample sent (further throws are not logged): $t")
+                    }
+                    return@Runnable
+                }
+                post("position") { queuePosition(position) }
+            })
+        }
+
+        private fun queuePosition(position: RavensightPosition?) {
+            if (position == null) return
+            if (!position.isValid) {
+                logOnce("position_shape", Log.WARN, "samplePositions: the position must have finite x and y and a level name, or be null; no sample sent (further bad positions are not logged)")
+                return
+            }
+            if (!positionAllowed()) return
+            if (core.track("rs_position", stamp(position.eventData()), timestampMs = clock())) {
+                positionCount++
+                schedulePersist()
+                if (core.queueSize >= RavensightCoreConfig.MAX_BATCH_SIZE) pump()
+            }
         }
 
         // --- Lifecycle signals, main thread -----------------------------------
@@ -1477,7 +1617,10 @@ object Ravensight {
             val errorCode = result.errorCode("")
             val refusal = RavensightReason.forRefusal(result.status, errorCode)
             core.onSettingsResult(result.status, value, errorCode, result.retryAfterSec)
-            if (result.status == 200 && core.trackingEnabled) readErrorCapture(result.json)
+            if (result.status == 200 && core.trackingEnabled) {
+                readErrorCapture(result.json)
+                readPositionSampling(result.json)
+            }
             when {
                 refusal != null -> handleRefusal(refusal)
                 !core.trackingEnabled -> handleRefusal(RavensightReason.TRACKING_DISABLED)
@@ -1573,6 +1716,7 @@ object Ravensight {
                 is SessionOutcome.Ready -> {
                     verbose("session ready")
                     readErrorCapture(json)
+                    readPositionSampling(json)
                     if (!isPlaytest) {
                         identity.onSessionAnswer(json?.optJSONObject("identify")?.optString("salt")?.takeIf { it.isNotEmpty() })
                         identifyIfDue(wantSession = false, freshToken = core.sessionToken)
@@ -1891,6 +2035,7 @@ object Ravensight {
             serverAllows = core.trackingEnabled && core.stopReason == null
             active = serverAllows && effectiveEnabled()
             syncErrorCapture()
+            syncPositionTimer()
             ready = core.isSessionValid()
             sessionToken = core.sessionToken
             val reason = core.reason
@@ -1980,6 +2125,10 @@ object Ravensight {
         private fun countedBytes(data: Map<String, Any?>): Int = Ravensight.countedBytes(data)
 
         internal fun shutdownForTest() {
+            positionProvider = null
+            if (workerLazy.isInitialized()) worker.remove(positionRunnable)
+            positionTimerSeconds = 0
+            samplingPositions = false
             if (CrashHandler.sink === crashSink) CrashHandler.sink = null
             uiForeground = false
             applyFrameSampling()
