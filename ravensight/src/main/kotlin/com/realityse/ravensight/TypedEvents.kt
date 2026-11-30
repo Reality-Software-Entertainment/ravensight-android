@@ -17,7 +17,7 @@ internal object TypedEvents {
 
     /** Every rs_ key the platform reads. rs_invalid is written by the server only and is not listed. */
     val KEYS: Set<String> = setOf(
-        "rs_kind", "rs_doctor",
+        "rs_kind", "rs_doctor", "rs_x", "rs_y",
         "rs_amount", "rs_currency", "rs_item_type", "rs_item_id", "rs_cart", "rs_transaction_id",
         "rs_flow", "rs_resource",
         "rs_status", "rs_p1", "rs_p2", "rs_p3", "rs_score",

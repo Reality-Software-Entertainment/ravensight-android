@@ -44,7 +44,7 @@ Then add the dependency (`app/build.gradle.kts`):
 
 ```kotlin
 dependencies {
-    implementation("com.github.Reality-Software-Entertainment.ravensight-android:ravensight:v0.6.2")
+    implementation("com.github.Reality-Software-Entertainment.ravensight-android:ravensight:v0.7.0")
 }
 ```
 
@@ -124,6 +124,7 @@ blocking, safe from any thread, and never throws.
 | `Ravensight.trackResource(flow, resource, amount, itemType, itemId, extra, eventName)` | Typed resource event, `source` or `sink`. |
 | `Ravensight.trackProgression(status, p1, p2, p3, score, extra, eventName)` | Typed progression event: `start`, `complete` or `fail`. |
 | `Ravensight.trackError(severity, message, stack, extra, eventName)` | Typed error event. |
+| `Ravensight.samplePositions(provider)` / `stopSamplingPositions()` / `isSamplingPositions` | Sends where the player is every few seconds for Level heatmaps, once the studio turns it on. See "Sampled positions". |
 | `Ravensight.flush()` | Asks for an immediate flush. After a refused key it makes exactly one more attempt. |
 | `Ravensight.submitFeedback(message, category, rating)` | Posts player feedback. Outcome arrives on the listener. |
 | `Ravensight.fetchSuggestions()` | EXPERIMENTAL. AI generated design suggestions for your game, via the listener. An empty list, with no request, while tracking is off. |
@@ -223,7 +224,7 @@ session ends by time in the background, through `ProcessLifecycleOwner`
 Property keys starting with `rs_` are reserved for Ravensight. `rs_kind` says
 what an event means for the level funnel, whatever you name the event, and
 must be one of `RavensightConfig.RS_KINDS`: `level_start`, `level_complete`,
-`death` or `none`.
+`death` or `none` (the typed events and sampled positions set their own).
 
 ```kotlin
 Ravensight.track("cave_entered", mapOf("level" to "cave", "rs_kind" to "level_start"))
@@ -234,6 +235,37 @@ Ravensight.track("cutscene_started", mapOf("rs_kind" to "none")) // not a level 
 With `verboseLogging = true` the SDK warns once per event and key about an
 `rs_kind` outside that list or an `rs_` key Ravensight does not read. It never
 throws and still queues the event.
+
+### Sampled positions
+
+`Ravensight.samplePositions(provider)` sends where the player is every few
+seconds, so Level heatmaps can show where players spend their time, not only
+where they die or quit. The provider returns a `RavensightPosition` with `x`
+and `y` in your game's own units and the level's name, or `null` when there
+is nothing to sample (a menu, a cutscene, a loading screen). The SDK calls it
+on the main thread; if your game state lives on a render thread, return a
+value that thread publishes.
+
+```kotlin
+Ravensight.samplePositions {
+    if (inMenu) null else RavensightPosition(player.x.toDouble(), player.y.toDouble(), levelName)
+}
+```
+
+Sampling is off by default. Nothing is sent until the studio turns it on in
+the game's settings and picks how often (every 2, 5, 10, 30 or 60 seconds).
+The SDK reads the interval from the server when it starts and when it opens
+a session, so a change reaches builds already shipped, and turning it off
+stops the samples. `Ravensight.stopSamplingPositions()` stops it from the
+game's side.
+
+Each sample is one `rs_position` event with `rs_kind` `position`, and it is
+one event on the event meter like any other. At 5 seconds an hour of play is
+720 events. The SDK sends at most 3,600 samples a session, nothing without
+consent or while tracking is off, and nothing while the app is in the
+background. A provider that throws, or returns a coordinate that is not
+finite or a blank level, sends nothing and logs one warning; it never breaks
+the game.
 
 ## Typed events
 

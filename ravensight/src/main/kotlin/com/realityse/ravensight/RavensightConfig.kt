@@ -139,11 +139,11 @@ class RavensightConfig @JvmOverloads constructor(
         val FEEDBACK_CATEGORIES: List<String> =
             listOf("bug", "suggestion", "complaint", "praise", "playtest", "other")
 
-        /** Values the reserved rs_kind event property accepts: the level kinds and the five typed kinds. */
+        /** Values the reserved rs_kind event property accepts: the level kinds, the five typed kinds and sampled positions. */
         @JvmField
         val RS_KINDS: List<String> = listOf(
             "level_start", "level_complete", "death", "none",
-            "purchase", "resource", "progression", "error", "health",
+            "purchase", "resource", "progression", "error", "health", "position",
         )
 
         /**
